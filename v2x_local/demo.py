@@ -21,7 +21,6 @@ Al final lo compara con la simulación de referencia y guarda dos CSV en results
 
 import csv
 import json
-import math
 import random
 import subprocess
 import sys
@@ -46,7 +45,6 @@ from config import PUERTO_BASE, PUERTO_MONITOR, PERIODO, calcular_t_max
 N_RSUS = 10
 REPETICIONES = 5
 UMBRAL = 0.9                       # 90 % de RSUs informadas
-TOLERANCIA = 0.05                  # segundos de margen al pasar tiempos a rondas
 SEMILLAS_SIMULACION = range(1, 31)
 
 # Si se pasa un número al ejecutar (python demo.py 1), cambia las repeticiones
@@ -124,7 +122,7 @@ def arrancar_todo(semilla):
         print("AVISO: el monitor no contesta")
 
     # Cada RSU escribe en su propio archivo: v2x_local/logs/rsu-N.log
-    for numero in range(1, N_RSUS + 1):
+    for numero in range(1, N_RSUS + 1): #los print de resu no salen por la terminal, sino en logs/rsu-N.log
         ruta_log = CARPETA_LOGS / ("rsu-" + str(numero) + ".log")
         archivo_log = open(ruta_log, "w", encoding="utf-8")
         archivos_log.append(archivo_log)
@@ -187,18 +185,19 @@ def analizar(avisos, alert_id, repeticion):
         if aviso["tipo"] == "envio":
             envios.append(aviso)
 
-    # 5.2 El instante cero es cuando rsu-1 recibió el peligro del coche
+    # 5.2 El instante cero es cuando rsu-1 recibió el peligro del coche,
+    #     y la ronda cero, la ronda del reloj en que pasó
     t0 = informadas["rsu-1"]["t"]
+    ronda0 = informadas["rsu-1"]["ronda"]
 
-    # 5.3 Ronda en que se enteró cada RSU = segundos desde t0 / periodo, redondeado hacia arriba.
-    #     Le quito TOLERANCIA para que 2,003 s cuente como ronda 2 y no como ronda 3
-    #     (los relojes de las RSUs van casi a la par y los avisos caen justo en el segundo)
+    # 5.3 Ronda en que se enteró cada RSU = su ronda del reloj - la ronda cero.
+    #     Todas las RSUs usan la misma ronda (la del reloj), así que sale un número entero exacto
     filas = []
     for numero in range(1, N_RSUS + 1):
         nombre = "rsu-" + str(numero)
         if nombre in informadas:
             segundos = informadas[nombre]["t"] - t0
-            ronda = math.ceil((segundos - TOLERANCIA) / PERIODO)
+            ronda = informadas[nombre]["ronda"] - ronda0
             filas.append({"repeticion": repeticion, "rsu": nombre, "informada": True,
                           "ronda": ronda, "segundos": round(segundos, 3),
                           "de": informadas[nombre]["de"]})
@@ -384,6 +383,7 @@ def guardar_csv(resumenes, todas_las_filas):
             escritor.writerow(fila)
 
     print("Guardado:", ruta_resumen)
+    
     print("Guardado:", ruta_detalle)
 
 

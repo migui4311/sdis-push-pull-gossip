@@ -130,8 +130,9 @@ python v2x_local/demo.py 1      # una sola, para enseñarlo
   `location`, `event_time`) y se entregan a 3 coches simulados por RSU (se ve en `v2x_local/logs/`).
 - Regla de parada: regla de edad con `T_MAX = ceil(log3 n + log2 ln n) + 2` (6 rondas con 10 RSUs).
   La edad se calcula con la hora de creación de la alerta (reloj común, como el GPS de las RSUs).
-- Diferencias con el modelo: las rondas no están sincronizadas (cada RSU tiene su propio reloj)
-  y una llamada puede fallar si la otra RSU no contesta en 0,5 s.
+- Rondas coordinadas por el reloj: todas las RSUs hacen su ronda al empezar cada segundo y el
+  número de ronda sale del reloj (`ronda_global()`), como las rondas síncronas del modelo.
+  Diferencia con el modelo: una llamada puede fallar si la otra RSU no contesta en 0,5 s.
 - Resultados: `results/v2x_local_resumen.csv` (una fila por repetición) y
   `results/v2x_local_detalle.csv` (en qué ronda se enteró cada RSU y quién se lo dijo).
   `demo.py` los compara con la implementación de referencia para el mismo número de nodos.

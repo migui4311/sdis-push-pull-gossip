@@ -34,7 +34,8 @@ ESCENARIOS = [
 
 
 
-ULTIMA_RONDA = 20
+# Hasta qué ronda se dibuja: la misma que rondas_curvas en run_experimentos.py
+ULTIMA_RONDA = 22
 
 
 def leer_csv_resultados(ruta):
@@ -69,6 +70,7 @@ def leer_csv_curvas(ruta):
     return curvas
 
 
+
 def calc_datos_escenario(resultados,nombre,n):
 
     numero_de_ejecuciones = 0
@@ -81,11 +83,16 @@ def calc_datos_escenario(resultados,nombre,n):
 
     semillas_que_no_llegan = []
 
+    rondas_limite = ""
+
     for fila in resultados:
 
         if fila["escenario"] == nombre:
 
             numero_de_ejecuciones += 1
+
+            # El límite de rondas es el mismo en todas las ejecuciones del escenario
+            rondas_limite = fila["rondas_maximas"]
 
 
             if fila["llega_90"] == "True":
@@ -101,15 +108,26 @@ def calc_datos_escenario(resultados,nombre,n):
                 semillas_que_no_llegan.append(fila["semilla"])
 
 
-    media_de_rondas = suma_de_rondas / numero_que_llegan
+    # Si ninguna ejecución llega al 90 % no hay media (no se puede dividir entre 0)
 
-    media_de_mensajes = suma_de_mensajes / numero_que_llegan
+    media_de_rondas = None
 
-    mensajes_por_nodo = media_de_mensajes / n
+    media_de_mensajes = None
+
+    mensajes_por_nodo = None
+
+    if numero_que_llegan > 0:
+
+        media_de_rondas = suma_de_rondas / numero_que_llegan
+
+        media_de_mensajes = suma_de_mensajes / numero_que_llegan
+
+        mensajes_por_nodo = media_de_mensajes / n
 
 
     return (numero_de_ejecuciones, numero_que_llegan, media_de_rondas,
-            media_de_mensajes, mensajes_por_nodo, semillas_que_no_llegan
+            media_de_mensajes, mensajes_por_nodo, semillas_que_no_llegan,
+            rondas_limite
            )
 
 
@@ -122,9 +140,9 @@ def crear_tabla(resultados):
 
     lineas = []
 
-    lineas.append("| Escenario | Llegan al 90 % | Rondas hasta el 90 % (media) "
+    lineas.append("| Escenario | Rondas límite | Llegan al 90 % | Rondas hasta el 90 % (media) "
                   "| Mensajes hasta el 90 % (media) | Mensajes por nodo | Semillas que no llegan |")
-    lineas.append("|---|---|---|---|---|---|")
+    lineas.append("|---|---|---|---|---|---|---|")
 
     for nombre, n, topologia, texto, color in ESCENARIOS:
         datos = calc_datos_escenario(resultados, nombre, n)
@@ -134,6 +152,7 @@ def crear_tabla(resultados):
         media_de_mensajes = datos[3]
         mensajes_por_nodo = datos[4]
         semillas_que_no_llegan = datos[5]
+        rondas_limite = datos[6]
 
         # Las semillas que no llegan, separadas por comas (o "ninguna")
         texto_semillas = ""
@@ -144,12 +163,25 @@ def crear_tabla(resultados):
                 texto_semillas = texto_semillas + ", " + semilla
         if texto_semillas == "":
             texto_semillas = "ninguna"
+        if len(semillas_que_no_llegan) == numero_de_ejecuciones:
+            texto_semillas = "todas"
+
+        # Si ninguna llega al 90 %, en las medias se pone "-"
+        if numero_que_llegan == 0:
+            texto_rondas = "-"
+            texto_mensajes = "-"
+            texto_por_nodo = "-"
+        else:
+            texto_rondas = str(round(media_de_rondas, 2))
+            texto_mensajes = str(round(media_de_mensajes, 1))
+            texto_por_nodo = str(round(mensajes_por_nodo, 2))
 
         linea = (f"| {texto} "
+                 f"| {rondas_limite} "
                  f"| {numero_que_llegan}/{numero_de_ejecuciones} "
-                 f"| {round(media_de_rondas, 2)} "
-                 f"| {round(media_de_mensajes, 1)} "
-                 f"| {round(mensajes_por_nodo, 2)} "
+                 f"| {texto_rondas} "
+                 f"| {texto_mensajes} "
+                 f"| {texto_por_nodo} "
                  f"| {texto_semillas} |")
         lineas.append(linea)
 
@@ -159,6 +191,8 @@ def crear_tabla(resultados):
             print(linea)
             archivo.write(linea + "\n")
     print("Tabla guardada en", ARCHIVO_TABLA)
+
+
 
 
  # Para cada ronda: % medio de nodos informados en las 30 ejecuciones.

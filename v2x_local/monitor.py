@@ -23,7 +23,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from config import PUERTO_MONITOR, PERIODO
+from config import PUERTO_MONITOR
 
 
 # =====================================================================
@@ -43,6 +43,7 @@ total_rsus = int(sys.argv[1])
 
 avisos = []             # todos los avisos recibidos, tal cual llegan
 instante_inicial = {}   # alert_id -> momento en que la primera RSU la conoció
+ronda_inicial = {}      # alert_id -> ronda (del reloj) en que la primera RSU la conoció
 informadas = {}         # alert_id -> lista de RSUs que ya la conocen
 mensajes_totales = 0    # suma de todas las alertas transmitidas
 
@@ -67,26 +68,30 @@ def procesar_aviso(aviso):
         if aviso["tipo"] == "informada":
             alert_id = aviso["alert_id"]
 
-            # La primera RSU que conoce la alerta marca el instante cero
+            # La primera RSU que conoce la alerta marca el instante cero y la ronda cero
             if alert_id not in instante_inicial:
                 instante_inicial[alert_id] = aviso["t"]
+                ronda_inicial[alert_id] = aviso["ronda"]
                 informadas[alert_id] = []
 
             informadas[alert_id].append(aviso["rsu"])
 
-            # Paso el tiempo transcurrido a rondas
-            rondas = (aviso["t"] - instante_inicial[alert_id]) / PERIODO
+            # En qué ronda se ha enterado: su ronda del reloj menos la ronda cero.
+            # Como todas las RSUs usan la misma ronda (la del reloj), sale un número entero.
+            ronda = aviso["ronda"] - ronda_inicial[alert_id]
+            segundos = aviso["t"] - instante_inicial[alert_id]
             cuantas = len(informadas[alert_id])
 
-            # rjust(6) rellena con espacios por la izquierda para que se alineen las columnas
-            texto = (str(round(rondas, 1)).rjust(4) + " rondas"
+            # rjust rellena con espacios por la izquierda para que se alineen las columnas
+            texto = ("ronda " + str(ronda).rjust(2)
+                     + " (" + str(round(segundos, 1)).rjust(4) + " s)"
                      + " | " + aviso["rsu"].rjust(6) + " informada por " + aviso["de"].rjust(6)
                      + " | " + str(cuantas) + "/" + str(total_rsus) + " RSUs"
                      + " | mensajes hasta ahora: " + str(mensajes_totales))
             escribir(texto)
 
             if cuantas == total_rsus:
-                escribir("TODAS las RSUs conocen " + alert_id + " (" + str(round(rondas, 1)) + " rondas)")
+                escribir("TODAS las RSUs conocen " + alert_id + " (ronda " + str(ronda) + ")")
 
 
 # =====================================================================
@@ -129,6 +134,10 @@ class ManejadorHTTP(BaseHTTPRequestHandler):
 
 
 def main():
+    # Las 10 RSUs hacen su ronda a la vez y avisan al monitor casi en el mismo instante.
+    # Por defecto el servidor solo deja 5 conexiones en espera y rechaza el resto:
+    # subimos ese límite para que no se pierda ningún aviso.
+    ThreadingHTTPServer.request_queue_size = 100
     servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO_MONITOR), ManejadorHTTP)
     escribir("Escuchando en el puerto " + str(PUERTO_MONITOR) + " (" + str(total_rsus) + " RSUs)")
     servidor.serve_forever()

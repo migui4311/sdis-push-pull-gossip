@@ -20,58 +20,89 @@ checks of Cheeger's inequality.
 """
 
 import math
+
 import random
+
 from collections.abc import Callable, Sequence
 
 Partner = Callable[[int, random.Random], int]
+
 Graph = Sequence[Sequence[int]]
 
 
+
+# complete_partner(n) NO elige a nadie todavía, fabrica y devuelve una función pick()
+
 def complete_partner(n: int) -> Partner:
+    # pick(v, rng): devuelve un compañero para el nodo v, uniforme entre los otros n-1.
     def pick(v: int, rng: random.Random) -> int:
         u = rng.randrange(n - 1)
         return u + 1 if u >= v else u
-
     return pick
 
 
+# overlay_partner(adj) fabrica un pick() para un grafo dado (por ejemplo, el anillo):
 def overlay_partner(adj: Graph) -> Partner:
     def pick(v: int, rng: random.Random) -> int:
         return adj[v][rng.randrange(len(adj[v]))]
-
     return pick
+
 
 
 class Process:
     """A process for push, pull and push-pull. Message type: RUMOR."""
 
+    
     def __init__(self, ident: int, informed: bool, mode: str) -> None:
         self.id = ident
+        # ¿Conocia el rumor al empezar la ronda?
         self.informed = informed
-        self.mode = mode
+       
+        self.mode = mode # "push", "pull" o "push-pull"
+
+        # ¿Le ha llegado el rumor durante esta ronda?, si es asi aun no lo puede enviar hasta la siguiente ronda.
         self.heard = False
 
+
+   
     def on_call(self, partner: int) -> list[tuple[int, int, str]]:
         """This process called partner. Push along the call if allowed."""
+
         if self.informed and self.mode in ("push", "push-pull"):
+           
             return [(self.id, partner, "RUMOR")]  # @line L2
+        
         return []
 
+   
     def on_called(self, caller: int) -> list[tuple[int, int, str]]:
         """caller called this process. Pull along the call if allowed."""
+       
         if self.informed and self.mode in ("pull", "push-pull"):
+           
             return [(self.id, caller, "RUMOR")]  # @line L3
+        
         return []
 
+
+    # Se llama cuando a este nodo le entregan un mensaje.
     def on_message(self, src: int, msg: str) -> None:
+        
         if msg == "RUMOR":
+            # Solo se apunta que "lo ha oído". no se cambia informed todavía.
             self.heard = True
 
+    # Se llama al final de la ronda, para todos los nodos a la vez evuelve True si el nodo se ha enterado en esta ronda
     def end_round(self) -> bool:
+        # ¿Es nuevo?
         new = self.heard and not self.informed  # @line L4
+     
         self.informed = self.informed or self.heard
+
         self.heard = False
+        
         return new
+
 
 
 def spread(n: int, mode: str, rng: random.Random, adj: Graph | None = None, source: int = 0,
@@ -81,21 +112,45 @@ def spread(n: int, mode: str, rng: random.Random, adj: Graph | None = None, sour
     Return (rounds, rumor transmissions, informed count after each round,
     starting with 1 before round 1).
     """
+  
     pick = complete_partner(n) if adj is None else overlay_partner(adj)
+
+    # Crea los n nodos. "i == source" es True solo para la fuente, por lo que solo ella empieza informada.
     procs = [Process(i, i == source, mode) for i in range(n)]
+
     informed, tx, history, rounds = 1, 0, [1], 0
+
+    # Se hace rondas mientras falte alguien por informar y no se pase del límite.
     while informed < n and rounds < max_rounds:
+
         rounds += 1
+
+        # Lista donde se apuntan los mensajes de esta ronda, todavia no se entregan.
         out: list[tuple[int, int, str]] = []
+
+
+       
         for p in procs:
+            # el nodo elige un compañero u al azar.
             u = pick(p.id, rng)  # @line L1
+            # si p sabía, hace push a u, extend() añade a out los mensajes que devuelva.
             out.extend(p.on_call(u))
+            # si u lo sabía, le contesta a p con un pull.
             out.extend(procs[u].on_called(p.id))
+
+        
         for src, dst, msg in out:
+
+            # El destinatario lo apunta en heard.
             procs[dst].on_message(src, msg)
+        # Cada mensaje de out cuenta como una transmision, aunque el que lo recibe ya lo supiera.
         tx += len(out)
+
         informed += sum(p.end_round() for p in procs)
+       
         history.append(informed)
+
+
     return rounds, tx, history
 
 

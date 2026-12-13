@@ -25,7 +25,6 @@ print("  rondas:", rondas, "  mensajes:", mensajes)
 
 
 
-
 # 2) 8 nodos, semilla 40
 
 rondas, mensajes, informados = spread(8, "push-pull", random.Random(40))

@@ -2,7 +2,8 @@
 rsu.py - Una RSU (unidad de carretera) que difunde alertas con push-pull gossip.
 
 Cada RSU es un programa independiente con su propio servidor HTTP.
-Cada PERIODO segundos hace una ronda:
+Cada PERIODO segundos hace una ronda, y todas la hacen A LA VEZ porque se guían
+por el reloj (ver ronda_global): están coordinadas sin hablar entre ellas.
 
     L1. elige otra RSU al azar (grafo completo: cualquiera menos ella misma)
     L2. push: le envía sus alertas activas          (POST /gossip)
@@ -32,17 +33,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from config import PUERTO_BASE, PUERTO_MONITOR, PERIODO, calcular_t_max
 
 
-# =====================================================================
+
 # 1. CONFIGURACIÓN (la común está en config.py)
-# =====================================================================
+
 
 TIEMPO_MAXIMO_LLAMADA = 0.5   # si la otra RSU no contesta en 0,5 s, la llamada falla
 COCHES_POR_RSU = 3
 
 
-# =====================================================================
+
 # 2. QUIÉN SOY (lo leo de la línea de comandos)
-# =====================================================================
+
 
 if len(sys.argv) != 4:
     print("Uso: python rsu.py <numero> <total_rsus> <semilla>")
@@ -76,9 +77,9 @@ for i in range(COCHES_POR_RSU):
     mis_coches.append("veh-" + str(numero_coche))
 
 
-# =====================================================================
+
 # 3. ESTADO DE LA RSU
-# =====================================================================
+
 
 # Todas las alertas que conozco.
 #   clave: alert_id
@@ -86,7 +87,7 @@ for i in range(COCHES_POR_RSU):
 #          "creada" es la hora (en segundos) a la que la RSU de origen creó la alerta
 alertas = {}
 
-ronda_actual = 0          # cuántas rondas llevo hechas
+ronda_actual = 0          # la ronda en la que estoy (la del reloj, ver ronda_global)
 mensajes_enviados = 0     # alertas que he transmitido yo (en push y en pull)
 llamadas_fallidas = 0     # llamadas en las que la otra RSU no contestó
 
@@ -95,9 +96,9 @@ llamadas_fallidas = 0     # llamadas en las que la otra RSU no contestó
 candado = threading.Lock()
 
 
-# =====================================================================
+
 # 4. FUNCIONES DE AYUDA
-# =====================================================================
+
 
 def escribir(texto):
     """Imprime una línea con la hora y el nombre de la RSU."""
@@ -128,6 +129,14 @@ def avisar_monitor(datos):
     enviar_post(URL_MONITOR, datos)
 
 
+def ronda_global():
+    """Número de ronda común a todas las RSUs, sacado del reloj.
+    Es cuántos periodos han pasado desde el 1/1/1970 (lo que cuenta time.time()).
+    Como todas las RSUs miran el mismo reloj, en el mismo instante todas obtienen
+    el mismo número. En RSUs reales el reloj común lo da el GPS."""
+    return int(time.time() / PERIODO)
+
+
 def calcular_edad(datos_alerta):
     """Edad de una alerta = rondas enteras que han pasado desde que se creó."""
     segundos = time.time() - datos_alerta["creada"]
@@ -140,8 +149,9 @@ def es_enviable(datos_alerta):
     if calcular_edad(datos_alerta) >= T_MAX:
         return False
     # Lo nuevo espera una ronda: solo envío lo que aprendí en una ronda ANTERIOR
-    if datos_alerta["ronda_aprendida"] >= ronda_actual:
-        return False
+    # (se compara con la ronda del reloj, que es la misma para todas las RSUs)
+    if datos_alerta["ronda_aprendida"] >= ronda_global():
+        return False # mira que no lo haya aprendido en esta misma ronda
     return True
 
 
@@ -171,14 +181,15 @@ def guardar_alerta(alerta, creada, de_quien):
     alert_id = alerta["alert_id"]
     es_nueva = False
     edad = 0
+    ronda_en_que_la_aprendi = 0
 
     with candado:
         if alert_id not in alertas:
-            # Es nueva: la guardo y apunto en qué ronda la aprendí
-            alertas[alert_id] = {"alerta": alerta, "creada": creada, "ronda_aprendida": ronda_actual}
+            # Es nueva: la guardo y apunto en qué ronda (la del reloj) la aprendí
+            ronda_en_que_la_aprendi = ronda_global()
+            alertas[alert_id] = {"alerta": alerta, "creada": creada, "ronda_aprendida": ronda_en_que_la_aprendi}
             es_nueva = True
             edad = calcular_edad(alertas[alert_id])
-        ronda_en_que_la_aprendi = ronda_actual
 
     # Lo que va por la red se hace fuera del candado,
     # para no bloquear al otro hilo mientras espero
@@ -189,7 +200,7 @@ def guardar_alerta(alerta, creada, de_quien):
             "tipo": "informada",
             "alert_id": alert_id,
             "de": de_quien,
-            "ronda_local": ronda_en_que_la_aprendi,
+            "ronda": ronda_en_que_la_aprendi,
         })
 
 
@@ -200,10 +211,10 @@ def guardar_alerta(alerta, creada, de_quien):
 def hacer_una_ronda():
     global ronda_actual, mensajes_enviados, llamadas_fallidas
 
-    # Empieza la ronda: subo el contador y hago la "foto"
+    # Empieza la ronda: apunto qué ronda es (según el reloj) y hago la "foto"
     # de lo que puedo enviar en esta ronda
     with candado:
-        ronda_actual = ronda_actual + 1
+        ronda_actual = ronda_global()
         para_enviar = alertas_para_enviar()
 
     # L1: elijo una compañera al azar
@@ -353,6 +364,10 @@ class ManejadorHTTP(BaseHTTPRequestHandler):
 def main():
     # El servidor HTTP va en un hilo aparte, para poder atender llamadas
     # mientras el hilo principal hace las rondas
+    # Como todas las RSUs hacen su ronda a la vez, pueden llegar varias llamadas en el
+    # mismo instante. Por defecto el servidor solo deja 5 en espera y rechaza el resto:
+    # subimos ese límite para que no se pierda ninguna.
+    ThreadingHTTPServer.request_queue_size = 100
     servidor = ThreadingHTTPServer(("127.0.0.1", MI_PUERTO), ManejadorHTTP)
     hilo_servidor = threading.Thread(target=servidor.serve_forever, daemon=True)
     hilo_servidor.start()
@@ -361,9 +376,15 @@ def main():
              + " | T_MAX = " + str(T_MAX)
              + " | coches: " + ", ".join(mis_coches))
 
-    # Bucle de rondas: espero un periodo y hago una ronda, para siempre
+    # Bucle de rondas: espero hasta que empiece la siguiente ronda del reloj
+    # (el siguiente segundo exacto) y hago la ronda, para siempre.
+    # Así TODAS las RSUs hacen su ronda a la vez, aunque arrancaran en momentos distintos.
     while True:
-        time.sleep(PERIODO)
+        # time.time() % PERIODO = cuánto ha pasado desde que empezó la ronda actual.
+        # Ejemplo: si han pasado 0,30 s, espero 0,70 s hasta la siguiente.
+        # Los 0,01 s de más son para despertar ya dentro de la ronda nueva, no justo en el borde.
+        espera = PERIODO - (time.time() % PERIODO) + 0.01
+        time.sleep(espera)
         hacer_una_ronda()
 
 
